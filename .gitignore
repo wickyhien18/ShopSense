@@ -8,3 +8,5 @@ runs/
 data/
 *.sqlite3
 test.db
+.claude
+.opencode
