@@ -1,0 +1,58 @@
+# ShopSense
+
+An e-commerce recommender, built to learn backend engineering and ML/DL on one
+real codebase. Baseline first, then better models — each one measured against
+the one before.
+
+## Quickstart
+
+```bash
+cp .env.example .env      # optional; sensible defaults are built in
+make up                   # postgres (pgvector) + redis in docker
+make migrate              # create schema
+make seed                 # 300 items / 80 users / 6000 events
+make run                  # http://127.0.0.1:8000/docs
+```
+
+Run tests and lint:
+
+```bash
+make check                # ruff + pytest
+```
+
+## Endpoints
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/health` | DB check + item count |
+| GET | `/products?q=&category=&cursor=&limit=` | keyset pagination |
+| GET | `/products/{id}` | 404 if missing |
+| GET | `/products/{id}/similar` | popularity-by-category (Phase 0) |
+| GET | `/me/recommendations?user_id=` | popularity (Phase 0) |
+| POST | `/users` | idempotent by email |
+| POST | `/events` | `view` / `cart` / `purchase` / `rating` |
+
+Interactive docs: `/docs`.
+
+## Real data
+
+Synthetic seed is for speed. For the real thing, download a category from
+[Amazon Reviews'23](https://amazon-reviews-2023.github.io/) (start with
+`All_Beauty`) and ingest it:
+
+```bash
+uv run python -m scripts.ingest_amazon \
+  --reviews data/All_Beauty.jsonl.gz \
+  --meta data/meta_All_Beauty.jsonl.gz \
+  --limit 50000
+```
+
+## Roadmap
+
+0. ✅ Skeleton: API, schema, seed, ingest, popularity baseline
+1. Item-item cosine + offline eval harness (Recall@K, NDCG@K, coverage)
+2. BPR from scratch, then `implicit`
+3. Two-tower retrieval + pgvector/FAISS
+4. LightGBM ranker
+5. Redis-cached serving + A/B assignment
+6. SASRec
