@@ -29,6 +29,21 @@ make check     # ruff check, then pytest — run before calling anything done
   repo uses sequential ids, not Alembic's generated hashes.
 - Add dependencies with `uv add` / `uv add --dev` so `uv.lock` stays current.
 
+## Workflow: tests first (non-negotiable)
+
+- Write or update the test **before** any implementation code, then run it and
+  watch it fail for the expected reason.
+- Never add production code without a failing test that demands it. Do not
+  write the test and the implementation in the same step.
+- While a module is missing, a signature-only stub that raises
+  `NotImplementedError` is acceptable so one unfinished file does not break
+  test collection. The stub is contract only — behaviour still comes after the
+  red test.
+- Implement the minimum to pass, re-run the focused test
+  (`uv run pytest tests/test_x.py -q`), then run `make check`.
+- A failing test is a finding, not an obstacle: fix the test only if it encodes
+  the wrong contract, and say why. Never weaken a test just to go green.
+
 ## Environment quirks
 
 - **Ports are non-default:** Postgres host **5433**, Redis host **6380**.
