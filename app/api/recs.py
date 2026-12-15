@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.schemas import ItemOut, RecommendationPage, ScoredItem
-from app.services.recommend import popular_items
+from app.services.recommend import recommended_items
 
 router = APIRouter(tags=["recommendations"])
 
@@ -15,8 +15,8 @@ def my_recommendations(
     db: Session = Depends(get_db),
 ) -> RecommendationPage:
     """No auth yet, so the caller passes user_id. Replaced by JWT in a later phase."""
-    rows = popular_items(db, limit=limit)
+    rows, model_name = recommended_items(db, user_id, limit=limit)
     return RecommendationPage(
         items=[ScoredItem(item=ItemOut.model_validate(i), score=float(s)) for i, s in rows],
-        model="popularity",
+        model=model_name,
     )

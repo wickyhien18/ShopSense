@@ -27,8 +27,8 @@ make check                # ruff + pytest
 | GET | `/health` | DB check + item count |
 | GET | `/products?q=&category=&cursor=&limit=` | keyset pagination |
 | GET | `/products/{id}` | 404 if missing |
-| GET | `/products/{id}/similar` | popularity-by-category (Phase 0) |
-| GET | `/me/recommendations?user_id=` | popularity (Phase 0) |
+| GET | `/products/{id}/similar` | item-item cosine, fallback popularity-by-category |
+| GET | `/me/recommendations?user_id=` | item-item cosine, fallback popularity |
 | POST | `/users` | idempotent by email |
 | POST | `/events` | `view` / `cart` / `purchase` / `rating` |
 
@@ -50,7 +50,7 @@ uv run python -m scripts.ingest_amazon \
 ## Roadmap
 
 0. ✅ Skeleton: API, schema, seed, ingest, popularity baseline
-1. Item-item cosine + offline eval harness (Recall@K, NDCG@K, coverage)
+1. ✅ Item-item cosine + offline eval harness (Recall@K, NDCG@K, coverage)
 2. BPR from scratch, then `implicit`
 3. Two-tower retrieval + pgvector/FAISS
 4. LightGBM ranker

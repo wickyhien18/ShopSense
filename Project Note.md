@@ -61,14 +61,15 @@ mẫu, ingest dữ liệu thật, và một baseline đủ đơn giản để l�
 
 **Việc còn tồn đọng từ giai đoạn này (nếu có):**
 
-- `scripts/ingest_amazon.py` chưa có test — hoãn vì cần file dữ liệu thật dung
-  lượng lớn; hiện chỉ kiểm tra gián tiếp qua seed và API test.
+- Đã bổ sung test cho `scripts/ingest_amazon.py` và `scripts/eval.py` ở Phase 1
+  (`tests/test_scripts.py`); test dùng JSONL nhỏ, chưa chạy trên file Amazon
+  thật dung lượng lớn.
 
 ## Giai đoạn 1 — Item-item cosine + offline eval harness
 
 **Mục tiêu giai đoạn:** Thay popularity bằng item-item cosine và dựng eval
 harness để so sánh hai model trên cùng một cách chia dữ liệu (Recall@K, NDCG@K,
-coverage). Đây là giai đoạn đang làm.
+coverage). Đã hoàn thành.
 
 **Đã làm:**
 
@@ -77,13 +78,24 @@ coverage). Đây là giai đoạn đang làm.
 - Viết test trước (TDD) cho toàn bộ Phase 1:
   - `tests/test_recsys.py`: 29 test cho temporal split, Recall@K, NDCG@K,
     coverage, `evaluate`, `ItemItemRecommender`.
-  - `tests/test_api.py`: 1 test cho `/products/{id}/similar` trả model
-    `item-item` và xếp hạng đúng theo cosine.
-- Tạo stub chỉ có chữ ký trong `app/recsys/eval.py` và
-  `app/recsys/item_item.py`, mọi hàm `raise NotImplementedError`.
-- Ghi quy tắc "test trước, code sau" vào `AGENTS.md`.
-- Trạng thái hiện tại: 8 test cũ pass, 30 test mới đỏ đúng lý do (29 test
-  recsys + 1 test endpoint).
+  - `tests/test_api.py`: test cho `/products/{id}/similar` và
+    `/me/recommendations` dùng item-item cosine, kèm fallback cold item/user.
+  - `tests/test_scripts.py`: test cho `scripts/eval.py::run_eval` và
+    `scripts/ingest_amazon.py`.
+- Implement `app/recsys/eval.py` và `app/recsys/item_item.py`.
+- Thêm `scripts/eval.py` đo popularity vs item-item trên cùng temporal split.
+- Nối item-item cosine vào `app/services/recommend.py::similar_items` và
+  `recommended_items`, từ đó phục vụ `/products/{id}/similar` và
+  `/me/recommendations`; cold item fallback về category popularity, cold user
+  fallback về global popularity.
+- Kết quả eval trên seed 300 item / 80 user / 6000 event (k=10, test=0.2):
+
+  | model | users | recall@10 | ndcg@10 | coverage |
+  | --- | ---: | ---: | ---: | ---: |
+  | popularity | 80 | 0.0212 | 0.0273 | 0.0567 |
+  | item-item | 80 | 0.1079 | 0.1582 | 0.6933 |
+
+- Trạng thái hiện tại: 43 test pass, ruff sạch; sẵn sàng sang Phase 2.
 
 **Quyết định kỹ thuật (nếu có):**
 
@@ -115,6 +127,26 @@ coverage). Đây là giai đoạn đang làm.
 - **Vì sao:** nếu không, popularity thắng một cách vô nghĩa bằng cách gợi ý lại
   đúng những item đã dùng để train.
 
+- **Vấn đề:** cold item / cold user trả gì khi item-item không có gợi ý?
+- **Đã chọn:** cold item (hoặc item không co-occurrence) fallback về popularity
+  theo category, model `popularity-category`; cold user fallback về global
+  popularity, model `popularity`.
+- **Vì sao:** luôn trả được kết quả, giữ đúng baseline đã có và model field phản
+  ánh đúng model đã tạo ra kết quả.
+
+- **Vấn đề:** dùng `interactions` hay `events` để fit model khi serving?
+- **Đã chọn:** dùng `interactions`; chỉ fallback sang aggregate `events` khi
+  bảng `interactions` rỗng.
+- **Vì sao:** `interactions` là training matrix đã gộp score; fallback giúp test
+  API và DB chưa ingest/seed vẫn chạy được. Lưu ý `POST /events` không cập nhật
+  `interactions`, nên dữ liệu mới cần re-derive như ghi trong `AGENTS.md`.
+
+- **Vấn đề:** candidate sampling khi catalogue lớn?
+- **Đã chọn:** chưa làm ở Phase 1; dùng toàn bộ ma trận sparse và fit lại mỗi
+  request.
+- **Vì sao:** seed chỉ 300 item, scipy.sparse đủ nhanh; tối ưu/caching để sau
+  (Phase 3/5) khi có dữ liệu thật và nhu cầu đo hiệu năng.
+
 **Bug gặp phải (nếu có) — đánh số theo thứ tự toàn dự án, không reset theo giai đoạn:**
 
 - **Bug 1 — Collection error chặn toàn bộ test suite:** Thêm
@@ -127,12 +159,8 @@ coverage). Đây là giai đoạn đang làm.
 
 **Việc còn tồn đọng từ giai đoạn này (nếu có):**
 
-- Chưa implement `temporal_split`, các metric, `evaluate`, `ItemItemRecommender`.
-- Chưa có `scripts/eval.py` để đo popularity và item-item trên cùng split.
-- Chưa nối `/products/{id}/similar` sang model mới (hiện trả
-  `popularity-category`).
-- Chưa quyết fallback cho cold item (item chưa có event) và candidate sampling
-  khi catalogue lớn.
+- Chưa có candidate sampling / cache model cho catalogue lớn; hiện fit lại
+  item-item mỗi request. Để dành cho Phase 3/5 khi có dữ liệu thật.
 
 # Kiến thức đã áp dụng
 

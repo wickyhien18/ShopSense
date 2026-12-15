@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import Item
 from app.schemas import ItemOut, ItemPage, RecommendationPage, ScoredItem
-from app.services.recommend import popular_items
+from app.services.recommend import similar_items
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -47,13 +47,13 @@ def similar_products(
     limit: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
 ) -> RecommendationPage:
-    """Placeholder until Phase 1 item-item cosine lands."""
+    """Return item-item cosine neighbours, falling back to category popularity."""
     item = db.get(Item, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="item not found")
 
-    rows = popular_items(db, category=item.category, limit=limit, exclude_ids={item_id})
+    rows, model_name = similar_items(db, item, limit=limit)
     return RecommendationPage(
         items=[ScoredItem(item=ItemOut.model_validate(i), score=float(s)) for i, s in rows],
-        model="popularity-category",
+        model=model_name,
     )

@@ -81,6 +81,28 @@ def test_recommendations_rank_by_popularity(client, db_session):
     assert body["items"][0]["item"]["id"] == items[2].id
 
 
+def test_recommendations_use_item_item_cosine(client, db_session):
+    items = _add_items(db_session, 4)
+    target = client.post("/users", json={"email": "target@example.com"}).json()
+    client.post(
+        "/events", json={"user_id": target["id"], "item_id": items[0].id, "type": "view"}
+    )
+
+    # Three users co-view i1 with i3, two co-view i1 with i2 -> i3 ranks first.
+    for i in range(5):
+        user = client.post("/users", json={"email": f"co{i}@example.com"}).json()
+        other = items[2] if i < 3 else items[1]
+        for item in (items[0], other):
+            client.post(
+                "/events", json={"user_id": user["id"], "item_id": item.id, "type": "view"}
+            )
+
+    body = client.get("/me/recommendations", params={"user_id": target["id"], "limit": 2}).json()
+
+    assert body["model"] == "item-item"
+    assert [row["item"]["id"] for row in body["items"]] == [items[2].id, items[1].id]
+
+
 def test_similar_products_uses_item_item_cosine(client, db_session):
     items = _add_items(db_session, 3)
     users = [client.post("/users", json={"email": f"sim{i}@example.com"}).json() for i in range(4)]
@@ -96,3 +118,11 @@ def test_similar_products_uses_item_item_cosine(client, db_session):
 
     assert body["model"] == "item-item"
     assert [row["item"]["id"] for row in body["items"]] == [items[1].id, items[2].id]
+
+
+def test_similar_products_falls_back_to_popularity_for_cold_item(client, db_session):
+    items = _add_items(db_session, 2)
+    body = client.get(f"/products/{items[0].id}/similar", params={"limit": 5}).json()
+
+    assert body["model"] == "popularity-category"
+    assert [row["item"]["id"] for row in body["items"]] == [items[1].id]

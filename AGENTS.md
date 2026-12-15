@@ -4,8 +4,8 @@
 
 ShopSense: a FastAPI + Postgres recommender, used as a learning project.
 Baseline first: every new model is measured on the same offline eval and must
-beat `app/services/recommend.py::popular_items`. Phase 0 is complete; Phase 1
-(item-item cosine + eval harness) is in progress.
+beat `app/services/recommend.py::popular_items`. Phases 0 and 1 are complete;
+Phase 2 (BPR + implicit) is next.
 
 `Project Note.md` (Vietnamese) is the phase log: current status, design
 decisions, and known gaps. Check it before assuming a red test is a bug.
@@ -28,9 +28,9 @@ make check     # lint + test — run before calling anything done
 ```
 
 - Single test: `uv run pytest tests/test_api.py::test_health -q`.
-- If `uv run pytest` fails with `Failed to spawn: pytest`, this checkout's
-  `.venv` has a stale absolute shebang; use `uv run python -m pytest -q` (and
-  `make lint`) for the same checks.
+- If `uv run pytest` / `uv run alembic` fails with `Failed to spawn: ...`, this
+  checkout's `.venv` has a stale absolute shebang; use `uv run python -m pytest -q`
+  / `uv run python -m alembic ...` (and `make lint`) for the same checks.
 - Tests need no Docker and no migrations: `tests/conftest.py` builds the schema
   from `Base.metadata` on in-memory SQLite (StaticPool) and overrides `get_db`.
   Use the `client` / `db_session` fixtures.
