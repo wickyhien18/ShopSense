@@ -105,7 +105,15 @@ pgvector (Phase 3) và Redis chưa có lý do dùng ở Phase 0–1: hạ tầng
 - Bootstrap NDCG, split toàn cục: popularity thắng cả hai bề mặt — [−0,0077; −0,0073] và [−0,0009; −0,0003].
 - Bootstrap NDCG, split theo user: item-item thắng cả hai bề mặt — [+0,0007; +0,0013] và [+0,0017; +0,0024]; coverage 0,61 ≫ 0,0027 nên đạt cả điều kiện coverage.
 - Hai split mâu thuẫn **có nguyên nhân cơ học**: split toàn cục cắt một mốc chung, nên user chỉ hoạt động ở 20% cuối **không có lịch sử trong train** → item-item trả rỗng. Bằng chứng: recall item-item 0,0004 (toàn cục) so với 0,0214 (theo user).
-- Vì vậy thước toàn cục đo "popularity chịu lạnh giỏi đến bao nhiêu", không đo cá nhân hoá. Đã sửa bằng cách lọc user lạnh (quyết định `skip_cold` bên dưới); lần chạy lại có `cold_skipped` đang chạy cùng ngày, số sẽ thêm vào dòng này.
+- Vì vậy thước toàn cục đo "popularity chịu lạnh giỏi đến bao nhiêu", không đo cá nhân hoá: **522.690 trong 644.134 user test (81%) không có event nào trong train**.
+- Đã lọc user lạnh theo `skip_cold` (quyết định bên dưới). Chạy lại cùng ngày:
+
+| Split | Model | queries | cold_skipped | recall@10 | ndcg@10 | coverage |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| toàn cục (chính thức) | popularity | 121.444 | 522.690 | 0,0083 | **0,0052** | 0,0025 |
+| toàn cục | item-item | 121.444 | 522.690 | 0,0023 | 0,0013 | 0,5214 |
+
+- Bootstrap trên mẫu user ấm: CI [−0,0043; −0,0035] → item-item **vẫn thua** popularity. Vậy lọc user lạnh **không** cứu được item-item ở split toàn cục; split theo user vẫn kết luận ngược lại. Trần recall 0,9988, 0,38% user có `|relevant| > K`.
 - Cùng bộ đo trên hai category còn lại: Musical_Instruments popularity thắng item-item ở **cả 4** phép so (toàn cục [−0,0049; −0,0046], toàn cục-anchor [−0,0016; −0,0011], theo user [−0,0035; −0,0030], theo user-anchor [−0,0020; −0,0014]); All_Beauty thì hai split mâu thuẫn nhau ở bề mặt trang sản phẩm.
 
 **Kết quả đo — R1 và R3 trên seed tổng hợp (k = 10, test = 0,2):**
@@ -201,6 +209,27 @@ pgvector (Phase 3) và Redis chưa có lý do dùng ở Phase 0–1: hạ tầng
 - `POST /events` chưa vào `interactions` → chưa có vòng huấn luyện lại.
 - pgvector, Redis chưa có lý do dùng.
 - Phase 2 và Phase 4 chưa được định nghĩa; thang đề xuất: P0 định nghĩa bài toán + thẻ dữ liệu · P1 harness đúng và baseline tinh chỉnh · P2 một model mạnh hơn · P3 phục vụ thật (log hiển thị, thăm dò ngẫu nhiên, huấn luyện lại).
+
+## Giai đoạn 2 — Một model học được nhiều hơn popularity (chưa bắt đầu)
+
+**Mục tiêu giai đoạn:** tìm một model thắng được popularity trên số chính thức, bắt đầu bằng BPR (bayesian personalised ranking) tự viết, rồi đối chiếu với thư viện `implicit`.
+
+**Đã làm:** chưa bắt đầu model nào. Đã dựng đường chạy Colab trước để không phải chờ laptop: `scripts/export_events.py` xuất 4,6 triệu event ra `data/events_Video_Games.npz` (47 MB, 24 giây), `scripts/eval.py --events-npz` chạy đúng harness cũ mà không cần Postgres, `notebooks/eval_colab.ipynb` là entry point. Test mới: round trip `.npz` và `run_eval(npz=...)` cho cùng số với `run_eval(db)` (67 test). Chưa chạy eval trên Colab.
+
+**Thứ tự đã chốt trước khi làm:**
+
+1. **Tinh chỉnh item-item** (chuẩn hoá trọng số item phổ biến, cắt top-N láng giềng). Vì sao trước: item-item hiện **chưa tinh chỉnh** mà đã so với popularity — xây BPR để thắng một baseline yếu là "chiến thắng rẻ", đúng bẫy đã ghi ở Kiến thức.
+2. **Làm eval nhanh** (candidate sampling hoặc cache model): mỗi lần eval hiện mất 30–60 phút cho 4,6 triệu event, Phase 2 cần hàng chục lần chạy.
+3. **BPR tự viết** trong `app/recsys/bpr.py`: numpy, SGD trên bộ ba (user, món đã mua, món không mua), hạt giống cố định. Test trước bằng fixture nhóm dựng sẵn (như R3): món cùng nhóm phải xếp trên món ngoài nhóm — chứng minh model **học được**, tách khỏi câu hỏi hiệu quả.
+4. **Eval BPR** trên Video_Games bằng đúng harness này (2 split, 2 bề mặt, bootstrap, coverage), rồi chạy `implicit` để kiểm tra bản tự viết có sai không.
+5. **Nối vào serving** với `model = "bpr"` và fallback cold như cũ — chỉ sau khi số đã đạt.
+
+**Điều kiện của giai đoạn (ghi trước):**
+
+- NDCG@10 trên split chính thức (toàn cục, user ấm) phải thắng **cả popularity lẫn item-item đã tinh chỉnh**.
+- Bootstrap 1000 lần theo user, khoảng 95% của hiệu không chứa 0.
+- Coverage không thấp hơn baseline popularity trên cùng split và K.
+- Kết quả phải tái lập được với hạt giống cố định.
 
 # Kiến thức đã áp dụng
 

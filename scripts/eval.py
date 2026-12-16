@@ -6,17 +6,16 @@ split is reported as a secondary number. Only `purchase` events count as relevan
 Usage:
     uv run python -m scripts.eval
     uv run python -m scripts.eval --k 10 --test-fraction 0.2
+    python -m scripts.eval --events-npz data/events.npz   # no Postgres (Colab)
+
+The DB is imported lazily, so the `--events-npz` path needs only numpy + scipy.
 """
 
 import argparse
 from collections import Counter, defaultdict
 from itertools import islice
+from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
-from app.db import SessionLocal
-from app.models import Event, Item
 from app.recsys.eval import (
     EvalResult,
     Interaction,
@@ -28,6 +27,9 @@ from app.recsys.eval import (
     temporal_split,
 )
 from app.recsys.item_item import ItemItemRecommender
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 EVENT_SCORE = {"view": 1.0, "cart": 3.0, "purchase": 5.0, "rating": 4.0}
 
@@ -100,7 +102,11 @@ def test_shape(split: Split, k: int) -> tuple[float, float]:
     return ceiling, over_k
 
 
-def _load(db: Session) -> tuple[list[Interaction], int, dict[int, str | None]]:
+def load_from_db(db: "Session") -> tuple[list[Interaction], int, dict[int, str | None]]:
+    from sqlalchemy import func, select
+
+    from app.models import Event, Item
+
     rows = db.execute(select(Event.user_id, Event.item_id, Event.ts, Event.type)).all()
     n_items = db.scalar(select(func.count()).select_from(Item)) or 0
     interactions = [
@@ -175,10 +181,24 @@ def _evaluate_splits(
 
 
 def run_eval(
-    db: Session, *, k: int = 10, test_fraction: float = 0.2
+    db: "Session | None" = None,
+    *,
+    npz: str | None = None,
+    k: int = 10,
+    test_fraction: float = 0.2,
 ) -> dict[str, dict[str, EvalResult]]:
-    """Evaluate {split: {model: result}} for the personalised and anchor surfaces."""
-    interactions, n_items, category_of = _load(db)
+    """Evaluate {split: {model: result}} for the personalised and anchor surfaces.
+
+    Read events from Postgres (`db`) or from an exported .npz (`npz`).
+    """
+    if npz is not None:
+        from app.recsys.dataset import load_events
+
+        interactions, n_items, category_of = load_events(npz)
+    elif db is not None:
+        interactions, n_items, category_of = load_from_db(db)
+    else:
+        raise ValueError("run_eval needs a db session or an npz path")
     return _evaluate_splits(
         _splits(interactions, test_fraction), interactions, n_items, category_of, k
     )
@@ -196,10 +216,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run offline eval on raw ShopSense events.")
     parser.add_argument("--k", type=int, default=10, help="Cutoff K for Recall@K and NDCG@K.")
     parser.add_argument("--test-fraction", type=float, default=0.2, help="test fraction.")
+    parser.add_argument(
+        "--events-npz",
+        help="read events from an .npz export instead of Postgres (for Colab)",
+    )
     args = parser.parse_args()
 
-    with SessionLocal() as db:
-        interactions, n_items, category_of = _load(db)
+    if args.events_npz:
+        from app.recsys.dataset import load_events
+
+        interactions, n_items, category_of = load_events(args.events_npz)
+    else:
+        from app.db import SessionLocal
+
+        with SessionLocal() as db:
+            interactions, n_items, category_of = load_from_db(db)
 
     splits = _splits(interactions, args.test_fraction)
     results = _evaluate_splits(splits, interactions, n_items, category_of, args.k)

@@ -4,11 +4,13 @@ import json
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 
 import scripts.ingest_amazon as ingest_amazon
 from app.models import Event, Interaction, Item, User
 from scripts.eval import run_eval
+from scripts.export_events import export_events
 
 
 def test_run_eval_reports_both_splits_and_both_surfaces(db_session):
@@ -64,6 +66,45 @@ def test_run_eval_reports_both_splits_and_both_surfaces(db_session):
             assert 0.0 <= result.ndcg <= 1.0
             assert 0.0 <= result.coverage <= 1.0
     assert results["per-user"]["popularity"].n_users == 4
+
+
+def test_run_eval_from_npz_matches_run_eval_from_db(db_session, tmp_path):
+    items = [
+        Item(parent_asin=f"B0000000{i}", title=f"Item {i}", category="games") for i in (1, 2, 3)
+    ]
+    users = [User(email=f"npz{i}@example.com") for i in (1, 2, 3)]
+    db_session.add_all(items + users)
+    db_session.flush()
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    hour = 0
+    for user in users:
+        for item in items:
+            db_session.add(
+                Event(
+                    user_id=user.id,
+                    item_id=item.id,
+                    type="purchase",
+                    ts=t0 + timedelta(hours=hour),
+                )
+            )
+            hour += 1
+    db_session.commit()
+
+    from_db = run_eval(db_session, k=2, test_fraction=0.3)
+
+    path = tmp_path / "events.npz"
+    export_events(db_session, path)
+    from_npz = run_eval(npz=path, k=2, test_fraction=0.3)
+
+    assert set(from_npz) == set(from_db)
+    for split_name, by_model in from_db.items():
+        assert set(from_npz[split_name]) == set(by_model)
+        for model_name, result in by_model.items():
+            loaded = from_npz[split_name][model_name]
+            assert loaded.n_users == result.n_users, (split_name, model_name)
+            assert loaded.ndcg == pytest.approx(result.ndcg), (split_name, model_name)
+            assert loaded.recall == pytest.approx(result.recall), (split_name, model_name)
 
 
 def test_ingest_amazon_joins_on_parent_asin_and_weights_ratings(tmp_path, db_session, monkeypatch):

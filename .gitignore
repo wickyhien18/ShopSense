@@ -12,3 +12,4 @@ test.db
 .opencode
 graphify-out
 Project Note.md
+*.npz

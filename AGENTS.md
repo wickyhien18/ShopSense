@@ -83,7 +83,8 @@ make check     # lint + test — run before calling anything done
   registered explicitly in `app/main.py`.
 - `app/recsys/` is pure Python/numpy/scipy: no FastAPI, `app.db`, or ORM imports;
   `app/api` imports no training libraries (PyTorch etc.). Ranking and eval stay
-  testable without a database.
+  testable without a database, and `scripts/eval.py --events-npz` must keep
+  running with numpy + scipy only (that is the Colab path).
 - `app/recsys/eval.py` evaluates `Interaction` rows, not ORM objects; build the
   temporal split from raw `events`.
 - `app/services/recommend.py::popular_items` is the baseline to beat — never

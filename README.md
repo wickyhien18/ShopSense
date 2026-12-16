@@ -50,11 +50,18 @@ uv run python -m scripts.ingest_stats --reviews data/Video_Games.jsonl
 dense category: `All_Beauty` averages ~1.1 purchases per user, too sparse to
 measure "next purchase" (numbers in `Project_Note.md`).
 
+Eval also runs without Postgres (e.g. Colab): export once, upload the file to
+Drive, run `notebooks/eval_colab.ipynb` — see `notebooks/README.md`.
+
+```bash
+uv run python -m scripts.export_events --out data/events_Video_Games.npz   # ~47 MB
+```
+
 ## Roadmap
 
 0. ✅ Skeleton: API, schema, seed, ingest, popularity baseline
 1. ✅ Item-item cosine + offline eval harness (Recall@K, NDCG@K, coverage)
-2. BPR from scratch, then `implicit`
+2. Tune item-item, speed up eval, then BPR from scratch, then `implicit`
 3. Two-tower retrieval + pgvector/FAISS
 4. LightGBM ranker
 5. Redis-cached serving + A/B assignment
