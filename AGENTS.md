@@ -5,8 +5,30 @@
 ShopSense: a FastAPI + Postgres recommender, built as a learning project. Every
 new model is measured on the same offline eval and must beat
 `app/services/recommend.py::popular_items`. Phases 0-1 are done; Phase 2
-(BPR + implicit) is next. `Project Note.md` (Vietnamese) is the phase log —
+(BPR + implicit) is next. `Project_Note.md` (Vietnamese) is the phase log —
 status, design decisions, known gaps; read it before calling a red test a bug.
+
+## Workflow: tests first (non-negotiable)
+
+- Test **first**, run it, watch it fail for the expected reason — no production
+  code without it; never test and implementation in the same step.
+- A missing module may be a signature-only stub raising `NotImplementedError`, so
+  one unfinished file can't break collection. Contract only: behaviour comes
+  after the red test.
+- Implement the minimum to pass, re-run the focused test, then `make check`.
+- A red test is a finding: fix it only if it encodes the wrong contract, and say
+  why. Never weaken a test to go green; golden values come from the user's
+  hand-computed table, not from the code.
+- Never claim "model A beats B" before R1-R5. Suspicious in **both** directions:
+  a big win and a big loss each get a bug/leak check first.
+- Register the primary metric, the definition of "correct" and the acceptance
+  thresholds **before** running on Amazon. Changing them after seeing numbers is
+  allowed only if the note records it as such, with the reason.
+- Every change: state the goal, how it is verified, then one line in
+  `Project_Note.md` (new numbers get a new line, old ones are never rewritten).
+  No files outside the plan; ask first.
+- Report short, in the user's language (Vietnamese by default), one idea per
+  turn, with an everyday example when explaining.
 
 ## Commands
 
@@ -27,23 +49,17 @@ make check     # lint + test — run before calling anything done
 - Single test: `uv run pytest tests/test_api.py::test_health -q`.
 - `Failed to spawn: ...` from `uv run pytest`/`alembic` = stale `.venv` shebang;
   use `uv run python -m pytest -q` / `uv run python -m alembic ...` instead.
+- A test or eval run silent for **> 30 s** is a finding, not patience: stop it and
+  find the cause before re-running (`ps -o etime,time,pcpu,rss -p <pid>`;
+  `select pid, state, wait_event, left(query,80) from pg_stat_activity`). Both
+  real freezes here were found this way: a row-by-row `DELETE` stuck on FK
+  checks, and an eval loading 700k ORM objects instead of columns.
 - Tests need no Docker and no migrations: `tests/conftest.py` builds the schema
   from `Base.metadata` on in-memory SQLite (StaticPool) and overrides `get_db`;
   use the `client` / `db_session` fixtures.
 - New migration: `uv run alembic revision --autogenerate -m "..."`, then rename
   its id to the next sequential number (`0001`, `0002`, ...) — no hashes here.
 - Dependencies: `uv add` / `uv add --dev`, so `uv.lock` stays current.
-
-## Workflow: tests first (non-negotiable)
-
-- Test **first**, run it, watch it fail for the expected reason — no production
-  code without it; never test and implementation in the same step.
-- A missing module may be a signature-only stub raising `NotImplementedError`, so
-  one unfinished file can't break collection. Contract only: behaviour comes
-  after the red test.
-- Implement the minimum to pass, re-run the focused test, then `make check`.
-- A red test is a finding: fix it only if it encodes the wrong contract, and say
-  why. Never weaken a test to go green.
 
 ## Environment quirks
 
@@ -75,17 +91,21 @@ make check     # lint + test — run before calling anything done
 - API responses carry a `model` field (`popularity`, `popularity-category`,
   `item-item`) that tests assert; keep it accurate when swapping recommenders.
 - Shared request/response types live in `app/schemas.py` (Pydantic).
-- `scripts/` are plain CLIs (`uv run python -m scripts.<name>`); `seed.py` and
-  `ingest_amazon.py` both hardcode `EVENT_SCORE` — keep them in sync.
+- `scripts/` are plain CLIs (`uv run python -m scripts.<name>`); `seed.py`,
+  `ingest_amazon.py` and `eval.py` each hardcode `EVENT_SCORE` — keep them in sync.
 
 ## Data gotchas
 
 - Amazon Reviews'23: join on **`parent_asin`, not `asin`**; `rating >= 4` is the
   positive signal (ratings aren't purchases).
+- Ingest maps `verified_purchase = true` to a `purchase` event, every other
+  review to `rating`; eval counts only `purchase` as relevant. Amazon
+  `timestamp` is in **milliseconds** (`_event_ts` normalises it).
 - `interactions` holds one `score` + `last_ts` per `(user, item)`, not history:
   rebuild the split from raw `events`.
 - Split **temporally, never randomly** — random splits leak the future and
-  inflate metrics.
+  inflate metrics. Seed data only proves the code runs and that a model can learn
+  a planted structure; effectiveness needs Amazon data.
 - `events` is the raw append-only log, `interactions` is derived from it; keep
   raw events forever.
 

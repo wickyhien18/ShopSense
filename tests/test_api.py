@@ -84,18 +84,14 @@ def test_recommendations_rank_by_popularity(client, db_session):
 def test_recommendations_use_item_item_cosine(client, db_session):
     items = _add_items(db_session, 4)
     target = client.post("/users", json={"email": "target@example.com"}).json()
-    client.post(
-        "/events", json={"user_id": target["id"], "item_id": items[0].id, "type": "view"}
-    )
+    client.post("/events", json={"user_id": target["id"], "item_id": items[0].id, "type": "view"})
 
     # Three users co-view i1 with i3, two co-view i1 with i2 -> i3 ranks first.
     for i in range(5):
         user = client.post("/users", json={"email": f"co{i}@example.com"}).json()
         other = items[2] if i < 3 else items[1]
         for item in (items[0], other):
-            client.post(
-                "/events", json={"user_id": user["id"], "item_id": item.id, "type": "view"}
-            )
+            client.post("/events", json={"user_id": user["id"], "item_id": item.id, "type": "view"})
 
     body = client.get("/me/recommendations", params={"user_id": target["id"], "limit": 2}).json()
 

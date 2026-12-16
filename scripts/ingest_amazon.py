@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
@@ -36,6 +36,14 @@ def _lines(path: Path) -> Iterator[dict]:
             line = line.strip()
             if line:
                 yield json.loads(line)
+
+
+def _number(value: object) -> float | None:
+    """Amazon writes a missing price/rating as an em dash or a numeric string."""
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def load_meta(path: Path, limit: int) -> dict[str, dict]:
@@ -65,7 +73,7 @@ def upsert_items(db: Session, meta: dict[str, dict]) -> dict[str, int]:
                 title=(row.get("title") or "Untitled")[:2000],
                 description="\n".join(row.get("description") or []) or None,
                 category=row.get("main_category"),
-                price=row.get("price"),
+                price=_number(row.get("price")),
                 image_url=(images[0].get("large") if images else None),
             )
         )
@@ -78,14 +86,20 @@ def upsert_items(db: Session, meta: dict[str, dict]) -> dict[str, int]:
 def get_or_create_user(db: Session, amazon_user: str, cache: dict[str, int]) -> int:
     if amazon_user in cache:
         return cache[amazon_user]
-    email = f"{amazon_user}@amazon.local"
-    user = db.scalar(select(User).where(User.email == email))
-    if user is None:
-        user = User(email=email)
-        db.add(user)
-        db.flush()
-    cache[amazon_user] = user.id
-    return user.id
+    # Core INSERT inside no_autoflush: a Session.flush() here would also push the
+    # pending events out in tiny batches (3M reviews took 57 min because of it).
+    with db.no_autoflush:
+        user_id = db.execute(
+            insert(User).values(email=f"{amazon_user}@amazon.local").returning(User.id)
+        ).scalar_one()
+    cache[amazon_user] = user_id
+    return user_id
+
+
+def _event_ts(raw: int) -> datetime:
+    """Amazon Reviews'23 ships milliseconds; older dumps ship seconds."""
+    seconds = raw / 1000 if raw > 100_000_000_000 else raw
+    return datetime.fromtimestamp(seconds, tz=UTC)
 
 
 def ingest(reviews: Path, meta: Path, limit: int, reset: bool) -> None:
@@ -94,15 +108,29 @@ def ingest(reviews: Path, meta: Path, limit: int, reset: bool) -> None:
 
     with SessionLocal() as db:
         if reset:
-            db.execute(delete(Interaction))
-            db.execute(delete(Event))
+            # Row-by-row DELETE with FK checks took 30+ minutes on 700k rows;
+            # TRUNCATE is instant. SQLite (tests) has no TRUNCATE.
+            if db.get_bind().dialect.name == "postgresql":
+                db.execute(
+                    text("TRUNCATE interactions, events, items, users RESTART IDENTITY CASCADE")
+                )
+            else:
+                db.execute(delete(Interaction))
+                db.execute(delete(Event))
+                db.execute(delete(Item))
+                db.execute(delete(User))
             db.commit()
 
         item_ids = upsert_items(db, meta_rows)
         db.commit()
         print(f"items in db: {len(item_ids)}")
 
-        user_cache: dict[str, int] = {}
+        # Preload the cache: one query instead of one SELECT per review.
+        user_cache: dict[str, int] = {
+            email.removesuffix("@amazon.local"): user_id
+            for email, user_id in db.execute(select(User.email, User.id))
+            if email.endswith("@amazon.local")
+        }
         scores: dict[tuple[int, int], float] = {}
         last_ts: dict[tuple[int, int], datetime] = {}
         loaded = 0
@@ -114,20 +142,28 @@ def ingest(reviews: Path, meta: Path, limit: int, reset: bool) -> None:
                 continue
 
             user_id = get_or_create_user(db, row["user_id"], user_cache)
-            ts = datetime.fromtimestamp(row.get("timestamp", 0), tz=UTC)
-            rating = float(row.get("rating", 0))
+            ts = _event_ts(row.get("timestamp", 0))
+            rating = _number(row.get("rating")) or 0.0
+
+            # Only verified reviews are purchases; eval counts those as relevant.
+            # Everything else is weaker training signal (rating >= 4 = positive).
+            if row.get("verified_purchase"):
+                event_type, weight = "purchase", EVENT_SCORE["purchase"]
+            elif rating >= 4:
+                event_type, weight = "rating", EVENT_SCORE["rating"]
+            else:
+                event_type, weight = "rating", 0.5
 
             db.add(
                 Event(
                     user_id=user_id,
                     item_id=item_id,
-                    type="rating",
+                    type=event_type,
                     ts=ts,
                 )
             )
             key = (user_id, item_id)
-            # rating >= 4 is positive signal; lower ratings are weak/negative.
-            scores[key] = scores.get(key, 0.0) + (EVENT_SCORE["rating"] if rating >= 4 else 0.5)
+            scores[key] = scores.get(key, 0.0) + weight
             last_ts[key] = max(last_ts.get(key, ts), ts)
 
             loaded += 1

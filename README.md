@@ -36,16 +36,19 @@ Interactive docs: `/docs`.
 
 ## Real data
 
-Synthetic seed is for speed. For the real thing, download a category from
-[Amazon Reviews'23](https://amazon-reviews-2023.github.io/) (start with
-`All_Beauty`) and ingest it:
+Synthetic seed is for speed. For the real thing, download one category from
+[Amazon Reviews'23](https://amazon-reviews-2023.github.io/) and ingest it:
 
 ```bash
 uv run python -m scripts.ingest_amazon \
-  --reviews data/All_Beauty.jsonl.gz \
-  --meta data/meta_All_Beauty.jsonl.gz \
-  --limit 50000
+  --reviews data/Video_Games.jsonl --meta data/meta_Video_Games.jsonl \
+  --limit 500000 --reset
+uv run python -m scripts.ingest_stats --reviews data/Video_Games.jsonl
 ```
+
+`--limit` counts products, so keep it above the meta file's line count. Pick a
+dense category: `All_Beauty` averages ~1.1 purchases per user, too sparse to
+measure "next purchase" (numbers in `Project_Note.md`).
 
 ## Roadmap
 
